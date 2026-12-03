@@ -9,6 +9,8 @@
 //   UPDATE_CHECK_MINUTES=30
 //   UPDATE_BRANCH=                default: the checked-out branch
 //   UPDATE_GITHUB_TOKEN=                 only for a private repository
+//   IPWATCH_LOOKUP_V4=https://api.ipify.org   IP watch: who tells us our public IPv4 / IPv6
+//   IPWATCH_LOOKUP_V6=https://api6.ipify.org  ("" = only the address the main server sees)
 //
 //   npm start            run
 //   npm run check        print one sample and exit
@@ -18,6 +20,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { Collector } from "./collect.js";
+import { IpWatcher } from "./ipwatch.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = (() => {
@@ -186,6 +189,12 @@ async function main() {
   await sleep(1000); // let CPU counters accumulate
   let failures = 0;
   let registeredAs = null;
+  const ipwatch = new IpWatcher({
+    stateFile: path.join(ROOT, ".ipwatch-state.json"),
+    lookupUrls: { 4: process.env.IPWATCH_LOOKUP_V4, 6: process.env.IPWATCH_LOOKUP_V6 },
+    lookupEveryMs: Math.max(0.05, Number(process.env.IPWATCH_LOOKUP_MINUTES) || 10) * 60_000,
+    log,
+  });
 
   while (!stopping) {
     const started = Date.now();
@@ -198,10 +207,19 @@ async function main() {
       await sleep(INTERVAL);
       continue;
     }
+    let ip = null;
+    try {
+      ip = ipwatch.next(); // encrypted, only when our addresses changed
+    } catch (e) {
+      log(`IP watch: ${e.message}`);
+    }
     try {
       const res = await post("/api/agent/report", {
         ...sample, agent_version: VERSION, version: versionInfo(), interval: INTERVAL / 1000, ts: Date.now() / 1000,
+        ...(ip ? { ipwatch: ip } : {}),
       });
+      if (ip) ipwatch.sent(ip);
+      ipwatch.onAnswer(res.ipwatch);
       if (res.update) applyUpdate("requested by the main server");
       if (registeredAs !== res.name) {
         log(`Connected — this server is "${res.name}" on the main server`);

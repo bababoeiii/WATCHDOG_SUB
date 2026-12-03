@@ -82,10 +82,33 @@ Safety rules:
 - A README-only push updates the files without restarting the agent.
 - Set `AUTO_UPDATE=false` to update only when the main server asks (`/update`).
 
+## IP watch
+
+When the owners turn on IP watch on the main server's website, this agent also sends its addresses —
+**encrypted**, and only when they change:
+
+- **public IPv4 / IPv6:** the address the main server sees the reports come from, plus
+  `api.ipify.org` / `api6.ipify.org` for the other protocol (asked every 10 minutes; when the main server
+  is on the same LAN / VPN, both come from there). No IPv6 here → that column stays empty.
+- **LAN:** the IPv4 addresses of the network interfaces (not loopback, Docker, VM taps, link-local).
+
+Each record is encrypted here with the main server's IP-watch public key (X25519 + AES-256-GCM): the main
+server stores it but can't read it — only the owners' key opens it, on the website.
+`.ipwatch-state.json` (next to `.env`) keeps a fingerprint of the last record, so a restart doesn't send it
+again.
+
+Optional in `.env`:
+
+| | default | |
+|---|---|---|
+| `IPWATCH_LOOKUP_V4` | `https://api.ipify.org` | answers with your public IPv4 (plain text). Empty = don't ask |
+| `IPWATCH_LOOKUP_V6` | `https://api6.ipify.org` | the same for IPv6 |
+| `IPWATCH_LOOKUP_MINUTES` | 10 | how often to ask |
+
 ## Tests
 
 ```bash
-npm test     # real metrics sample, caching, settings validation
+npm test     # real metrics sample, caching, settings validation, per-CPU temperatures, IP watch
 ```
 
 ## Security
@@ -95,11 +118,13 @@ npm test     # real metrics sample, caching, settings validation
   updating this agent from its own GitHub repo).
 - It authenticates to the main server with its own token (`Authorization: Bearer wd_…`). Use `https://`
   for `MAIN_SERVER_URL`: over plain `http://` the token travels unencrypted.
+- IP watch records are encrypted on this machine for the owners' key; the main server can't read them.
 - Auto-update runs whatever is pushed to the branch, so protect the branch on GitHub (who can push).
 
 ## Layout
 
 ```
 src/        agent.js (reports to the main server) · collect.js (metrics) · updater.js (git auto-update)
+            ipwatch.js (IP addresses, encrypted)
 install.sh  systemd install · watchdog-sub-server.service · .env.example
 ```
